@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TüpTakip — Dolu Tüp Stok</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; margin: 0; background: #0f172a; color: #f8fafc; padding: 16px; }
+    .wrap { max-width: 900px; margin: 0 auto; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+    button, input, select { padding: 10px 12px; border-radius: 8px; border: 1px solid #334155; background: #1e293b; color: #f8fafc; font-size: 14px; }
+    button.primary { background: #16a34a; border-color: #16a34a; font-weight: 600; cursor: pointer; }
+    button.warn { background: #b45309; border-color: #b45309; cursor: pointer; }
+    table { width: 100%; border-collapse: collapse; background: #1e293b; border-radius: 10px; overflow: hidden; margin-bottom: 16px; }
+    th, td { padding: 10px; border-bottom: 1px solid #334155; text-align: left; }
+    th { background: #0b1220; font-size: 13px; color: #94a3b8; }
+    .card { background: #1e293b; padding: 12px; border-radius: 10px; margin-bottom: 14px; }
+    .muted { color: #94a3b8; font-size: 13px; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <h2>TüpTakip — Dolu Tüp Stok</h2>
+  <p class="muted">Yalnızca dolu tüp takibi • Depo / Dükkan ayrımı • Geri Al • Veresiye • CSV</p>
+
+  <div class="card">
+    <div class="row">
+      <select id="prodSelect"></select>
+      <select id="locSelect">
+        <option value="depo">Depo</option>
+        <option value="dukkan">Dükkan</option>
+      </select>
+      <input id="qtyInput" type="number" min="1" value="1" style="width:80px" />
+      <input id="noteInput" type="text" placeholder="Açıklama / Müşteri" style="flex:1;min-width:160px" />
+    </div>
+    <div class="row">
+      <button class="primary" onclick="applyAction('giris')">+ Dolu Giriş</button>
+      <button class="warn" onclick="applyAction('transfer')">Depo → Dükkan</button>
+      <button onclick="applyAction('satis')">Peşin Satış</button>
+      <button onclick="applyAction('veresiye')">Veresiye Satış</button>
+      <button onclick="undoLast()">Geri Al</button>
+      <button onclick="exportCSV()">CSV İndir</button>
+    </div>
+  </div>
+
+  <table>
+    <thead>
+      <tr><th>Ürün</th><th>Depo (Dolu)</th><th>Dükkan (Dolu)</th><th>Toplam</th></tr>
+    </thead>
+    <tbody id="stockBody"></tbody>
+  </table>
+
+  <div class="card">
+    <strong>Son Hareketler</strong>
+    <div id="logs" class="muted" style="margin-top:8px"></div>
+  </div>
+</div>
+
+<script>
+const PRODUCTS = [
+  "12kg Büyük",
+  "12kg Vanalı",
+  "2kg Piknik",
+  "2kg MG",
+  "24kg Ticari",
+  "45kg Propan"
+];
+const KEY = "tup_stok_dolu_v1";
+
+function loadState() {
+  const saved = localStorage.getItem(KEY);
+  if (saved) return JSON.parse(saved);
+  const stock = {};
+  PRODUCTS.forEach(p => stock[p] = { depo: 0, dukkan: 0 });
+  return { stock, logs: [] };
+}
+let state = loadState();
+
+function saveState() {
+  localStorage.setItem(KEY, JSON.stringify(state));
+  render();
+}
+
+function applyAction(type) {
+  const p = document.getElementById("prodSelect").value;
+  const loc = document.getElementById("locSelect").value;
+  const qty = Math.max(1, parseInt(document.getElementById("qtyInput").value || "1", 10));
+  const note = document.getElementById("noteInput").value.trim();
+  const item = state.stock[p];
+
+  if (type === "giris") {
+    item[loc] += qty;
+  } else if (type === "transfer") {
+    if (item.depo < qty) return alert("Depoda yeterli dolu tüp yok.");
+    item.depo -= qty;
+    item.dukkan += qty;
+  } else if (type === "satis" || type === "veresiye") {
+    if (item[loc] < qty) return alert("Seçili yerde yeterli dolu tüp yok.");
+    item[loc] -= qty;
+  }
+
+  state.logs.unshift({
+    id: Date.now(),
+    time: new Date().toLocaleString("tr-TR"),
+    type, product: p, loc, qty, note,
+    snapshot: JSON.parse(JSON.stringify(state.stock))
+  });
+  document.getElementById("noteInput").value = "";
+  saveState();
+}
+
+function undoLast() {
+  const last = state.logs.shift();
+  if (!last) return alert("Geri alınacak hareket yok.");
+  const p = last.product;
+  if (last.type === "giris") state.stock[p][last.loc] -= last.qty;
+  else if (last.type === "transfer") { state.stock[p].dukkan -= last.qty; state.stock[p].depo += last.qty; }
+  else state.stock[p][last.loc] += last.qty;
+  saveState();
+}
+
+function exportCSV() {
+  const rows = [["Tarih", "Islem", "Urun", "Yer", "Adet", "Aciklama"]];
+  state.logs.forEach(l => rows.push([l.time, l.type, l.product, l.loc, l.qty, l.note || ""]));
+  const csv = rows.map(r => r.map(x => `"${String(x).replaceAll('"', '""')}"`).join(",")).join("\n");
+  const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "tup-stok-hareketler.csv";
+  a.click();
+}
+
+function render() {
+  const sel = document.getElementById("prodSelect");
+  if (!sel.options.length) {
+    PRODUCTS.forEach(p => {
+      const o = document.createElement("option");
+      o.value = o.textContent = p;
+      sel.appendChild(o);
+    });
+  }
+  const body = document.getElementById("stockBody");
+  body.innerHTML = PRODUCTS.map(p => {
+    const s = state.stock[p];
+    return `<tr><td>${p}</td><td>${s.depo}</td><td>${s.dukkan}</td><td><strong>${s.depo + s.dukkan}</strong></td></tr>`;
+  }).join("");
+
+  document.getElementById("logs").innerHTML = state.logs.slice(0, 15).map(l =>
+    `<div>[${l.time}] ${l.type.toUpperCase()} • ${l.product} • ${l.loc} • ${l.qty} adet ${l.note ? "— " + l.note : ""}</div>`
+  ).join("") || "Henüz hareket yok.";
+}
+render();
+</script>
+</body>
+</html>
