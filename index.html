@@ -26,8 +26,16 @@
       padding: 16px 14px 48px;
     }
     .wrap { max-width: 780px; margin: 0 auto; }
+    .top { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
     h1 { margin: 0 0 4px; font-size: 24px; }
     .sub { color: var(--muted); font-size: 13px; margin-bottom: 14px; }
+    .badge {
+      font-size: 12px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+    }
     .card {
       background: var(--panel);
       border: 1px solid var(--border);
@@ -50,12 +58,7 @@
       color: var(--text);
       font-size: 15px;
     }
-    .btns {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin-top: 8px;
-    }
+    .btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
     button {
       border: 0;
       border-radius: 10px;
@@ -104,32 +107,19 @@
       white-space: pre-wrap;
     }
     .modal-bg {
-      position: fixed;
-      inset: 0;
-      background: rgba(0,0,0,0.7);
-      display: none;
-      align-items: center;
-      justify-content: center;
-      padding: 14px;
-      z-index: 50;
+      position: fixed; inset: 0; background: rgba(0,0,0,0.7);
+      display: none; align-items: center; justify-content: center;
+      padding: 14px; z-index: 50;
     }
     .modal-bg.open { display: flex; }
     .modal {
-      width: 100%;
-      max-width: 560px;
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 16px;
-      max-height: 88vh;
-      overflow: auto;
+      width: 100%; max-width: 560px; background: var(--panel);
+      border: 1px solid var(--border); border-radius: 14px;
+      padding: 16px; max-height: 88vh; overflow: auto;
     }
     .bulk-row {
-      display: grid;
-      grid-template-columns: 1.4fr 1fr 1fr;
-      gap: 8px;
-      align-items: center;
-      margin-bottom: 8px;
+      display: grid; grid-template-columns: 1.4fr 1fr 1fr;
+      gap: 8px; align-items: center; margin-bottom: 8px;
     }
     @media (max-width: 600px) {
       .row { grid-template-columns: 1fr 1fr; }
@@ -139,8 +129,13 @@
 </head>
 <body>
   <div class="wrap">
-    <h1>TüpTakip — Dolu Tüp Stok</h1>
-    <div class="sub">Yalnızca dolu tüp takibi • Depo / Dükkan ayrımı • Gün Sonu Satış • Toplu Giriş • Geri Al • CSV</div>
+    <div class="top">
+      <div>
+        <h1>TüpTakip — Dolu Tüp Stok</h1>
+        <div class="sub">Ortak canlı stok • Depo / Dükkan ayrımı • Gün Sonu Satış • Toplu Giriş • Geri Al • CSV</div>
+      </div>
+      <div id="syncBadge" class="badge">Bağlanıyor...</div>
+    </div>
 
     <div class="card">
       <div class="row">
@@ -151,7 +146,7 @@
         </select>
         <input id="qty" type="number" min="1" step="1" value="1" />
       </div>
-      <input id="note" type="text" placeholder="Açıklama / Müşteri" />
+      <input id="note" type="text" placeholder="Açıklama / Müşteri / Eleman adı" />
       <div class="btns">
         <button class="g" onclick="act('GIRIS')">+ Dolu Giriş</button>
         <button class="o" onclick="act('TRANSFER')">Depo → Dükkan</button>
@@ -181,11 +176,7 @@
       <table>
         <thead>
           <tr>
-            <th>Ürün</th>
-            <th>Depo</th>
-            <th>Dükkan</th>
-            <th>Toplam</th>
-            <th>Hızlı Giriş</th>
+            <th>Ürün</th><th>Depo</th><th>Dükkan</th><th>Toplam</th><th>Hızlı Giriş</th>
           </tr>
         </thead>
         <tbody id="tbody"></tbody>
@@ -202,7 +193,7 @@
     <div class="modal">
       <h3 style="margin:0 0 6px;">Toplu Sayım / Giriş</h3>
       <div class="sub" style="margin-bottom:12px;">
-        <strong>Mevcut Sayımı Yaz</strong> dersen tablo birebir yazdığın sayılara eşitlenir. <strong>Üstüne Ekle</strong> dersen seçili konuma eklenir.
+        <strong>Mevcut Sayımı Yaz</strong> ortak stoğu yazdığın sayılara eşitler. <strong>Üstüne Ekle</strong> seçili konuma ekler.
       </div>
       <div class="bulk-row" style="color:var(--muted);font-size:12px;">
         <div>Ürün</div><div>Depo</div><div>Dükkan</div>
@@ -217,30 +208,87 @@
   </div>
 
   <script>
+    const DB_URL = "https://tup-stok-default-rtdb.europe-west1.firebasedatabase.app";
+    const DB_PATH = "/tup-stok.json";
+
     const PRODUCTS = ["12kg Büyük", "12kg Vanalı", "2kg Piknik", "2kg MG", "24kg Ticari", "45kg Propan"];
     const STORAGE_KEY = "tuptakip_v1";
+
+    function emptyState() {
+      const stock = {};
+      PRODUCTS.forEach(p => stock[p] = { depo: 0, dukkan: 0 });
+      return { stock, logs: [] };
+    }
+
+    function normalizeState(raw) {
+      const base = emptyState();
+      if (!raw || typeof raw !== "object") return base;
+      PRODUCTS.forEach(p => {
+        const s = raw.stock && raw.stock[p] ? raw.stock[p] : {};
+        base.stock[p] = {
+          depo: Math.max(0, parseInt(s.depo, 10) || 0),
+          dukkan: Math.max(0, parseInt(s.dukkan, 10) || 0)
+        };
+      });
+      base.logs = Array.isArray(raw.logs) ? raw.logs : [];
+      return base;
+    }
+
+    let data = normalizeState(JSON.parse(localStorage.getItem(STORAGE_KEY) || "null"));
+    let cloudEnabled = DB_URL && !DB_URL.includes("SENIN-PROJE");
+    let busy = false;
+
+    function setBadge(text, ok) {
+      const el = document.getElementById("syncBadge");
+      el.textContent = text;
+      el.style.borderColor = ok ? "#16a34a" : "#d97706";
+    }
 
     function todayISO() {
       const d = new Date();
       return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
     }
 
-    function loadData() {
-      try {
-        const raw = JSON.parse(localStorage.getItem(STORAGE_KEY));
-        if (raw && raw.stock && Array.isArray(raw.logs)) return raw;
-      } catch (_) {}
-      const stock = {};
-      PRODUCTS.forEach(p => stock[p] = { depo: 0, dukkan: 0 });
-      return { stock, logs: [] };
+    function saveLocal() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
     }
 
-    let data = loadData();
-    PRODUCTS.forEach(p => { if (!data.stock[p]) data.stock[p] = { depo: 0, dukkan: 0 }; });
-
-    function saveData() {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    async function pushCloud() {
+      saveLocal();
       render();
+      if (!cloudEnabled) return setBadge("Yerel Mod (URL Girilmedi)", false);
+      try {
+        setBadge("Kaydediliyor...", false);
+        const res = await fetch(`${DB_URL}${DB_PATH}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(data)
+        });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        setBadge("Ortak Canlı Stok ✓", true);
+      } catch (e) {
+        setBadge("Bağlantı Hatası", false);
+      }
+    }
+
+    async function pullCloud() {
+      if (!cloudEnabled) return setBadge("Yerel Mod (URL Girilmedi)", false);
+      if (busy) return;
+      try {
+        const res = await fetch(`${DB_URL}${DB_PATH}?t=${Date.now()}`, { cache: "no-store" });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const remote = await res.json();
+        if (remote && remote.stock) {
+          data = normalizeState(remote);
+          saveLocal();
+          render();
+          setBadge("Ortak Canlı Stok ✓", true);
+        } else {
+          await pushCloud();
+        }
+      } catch (e) {
+        setBadge("Çevrimdışı / Hata", false);
+      }
     }
 
     function addLog(type, product, loc, qty, note) {
@@ -248,60 +296,52 @@
       const iso = todayISO();
       const stamp = `${now.toLocaleDateString("tr-TR")} ${now.toLocaleTimeString("tr-TR")}`;
       data.logs.unshift({
-        iso,
-        stamp,
-        type,
-        product,
-        loc,
-        qty,
-        note: note || "",
+        iso, stamp, type, product, loc, qty, note: note || "",
         text: `[${stamp}] ${type} • ${product} • ${loc} • ${qty} adet${note ? " • " + note : ""}`
       });
     }
 
-    function act(type, overrideProd, overrideLoc, overrideQty) {
+    async function act(type, overrideProd, overrideLoc, overrideQty) {
+      busy = true;
+      await pullCloud();
       const product = overrideProd || document.getElementById("prod").value;
       const loc = overrideLoc || document.getElementById("loc").value;
       const qty = Math.max(1, parseInt(overrideQty ?? document.getElementById("qty").value, 10) || 1);
       const note = document.getElementById("note").value.trim();
       const s = data.stock[product];
 
-      if (type === "GIRIS") {
-        s[loc] += qty;
-      } else if (type === "TRANSFER") {
-        if (s.depo < qty) return alert("Depoda yeterli dolu tüp yok.");
-        s.depo -= qty;
-        s.dukkan += qty;
+      if (type === "GIRIS") s[loc] += qty;
+      else if (type === "TRANSFER") {
+        if (s.depo < qty) { busy = false; return alert("Depoda yeterli dolu tüp yok."); }
+        s.depo -= qty; s.dukkan += qty;
       } else {
-        if (s[loc] < qty) return alert("Seçili konumda yeterli dolu tüp yok.");
+        if (s[loc] < qty) { busy = false; return alert("Seçili konumda yeterli dolu tüp yok."); }
         s[loc] -= qty;
       }
 
       addLog(type, product, loc, qty, note);
       if (!overrideProd) document.getElementById("note").value = "";
-      saveData();
+      await pushCloud();
+      busy = false;
     }
 
-    function undo() {
+    async function undo() {
+      busy = true;
+      await pullCloud();
       const last = data.logs.shift();
-      if (!last) return alert("Geri alınacak hareket yok.");
+      if (!last) { busy = false; return alert("Geri alınacak hareket yok."); }
       const s = data.stock[last.product];
-      if (!s) return saveData();
-
-      if (last.type === "GIRIS") {
-        s[last.loc] = Math.max(0, s[last.loc] - last.qty);
-      } else if (last.type === "TRANSFER") {
-        s.dukkan = Math.max(0, s.dukkan - last.qty);
-        s.depo += last.qty;
-      } else {
-        s[last.loc] += last.qty;
+      if (s) {
+        if (last.type === "GIRIS") s[last.loc] = Math.max(0, s[last.loc] - last.qty);
+        else if (last.type === "TRANSFER") { s.dukkan = Math.max(0, s.dukkan - last.qty); s.depo += last.qty; }
+        else s[last.loc] += last.qty;
       }
-      saveData();
+      await pushCloud();
+      busy = false;
     }
 
     function openBulk() {
-      const box = document.getElementById("bulkRows");
-      box.innerHTML = PRODUCTS.map((p, i) => `
+      document.getElementById("bulkRows").innerHTML = PRODUCTS.map((p, i) => `
         <div class="bulk-row">
           <div>${p}</div>
           <input id="bDepo_${i}" type="number" min="0" value="${data.stock[p].depo}" />
@@ -315,7 +355,9 @@
       document.getElementById("bulkModal").classList.remove("open");
     }
 
-    function saveBulk(mode) {
+    async function saveBulk(mode) {
+      busy = true;
+      await pullCloud();
       PRODUCTS.forEach((p, i) => {
         const dVal = Math.max(0, parseInt(document.getElementById(`bDepo_${i}`).value, 10) || 0);
         const kVal = Math.max(0, parseInt(document.getElementById(`bDukkan_${i}`).value, 10) || 0);
@@ -329,7 +371,8 @@
       });
       if (mode === "set") addLog("SAYIM", "TÜMÜ", "depo/dukkan", 0, "Toplu sayım güncellendi");
       closeBulk();
-      saveData();
+      await pushCloud();
+      busy = false;
     }
 
     function exportCSV() {
@@ -359,13 +402,9 @@
 
       document.getElementById("tbody").innerHTML = PRODUCTS.map(p => {
         const s = data.stock[p];
-        const total = s.depo + s.dukkan;
         return `
           <tr>
-            <td>${p}</td>
-            <td>${s.depo}</td>
-            <td>${s.dukkan}</td>
-            <td><strong>${total}</strong></td>
+            <td>${p}</td><td>${s.depo}</td><td>${s.dukkan}</td><td><strong>${s.depo + s.dukkan}</strong></td>
             <td>
               <div class="quick">
                 <button class="g sm" onclick="act('GIRIS','${p}','depo',5)">+5</button>
@@ -403,13 +442,14 @@
         ? "Satış detayı: " + prodLines.join(" • ")
         : "Seçili günde satış kaydı yok.";
 
-      const logsEl = document.getElementById("logs");
-      logsEl.textContent = data.logs.length
+      document.getElementById("logs").textContent = data.logs.length
         ? data.logs.slice(0, 40).map(l => l.text || `[${l.stamp}] ${l.type} ${l.product} ${l.qty}`).join("\n")
         : "Henüz hareket yok.";
     }
 
     render();
+    pullCloud();
+    setInterval(pullCloud, 5000);
   </script>
 </body>
 </html>
